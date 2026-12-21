@@ -1,0 +1,65 @@
+name: update_iplists
+
+on:
+  schedule:
+    - cron: "0 20 * * *" # 20:00 Coordinated Universal Time (UTC)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update_iplists-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Clone Project
+        uses: actions/checkout@v7.0.1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v7.1.0 # v7.1.0
+        with:
+          python-version: "3.15"
+          cache: pip
+
+      - name: Install Python Packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Execute update_iplists.py Script
+        run: python md_ips.py
+
+      - name: Validate Generated Lists
+        run: |
+          set -euo pipefail
+          for f in md-ips-v4.rsc; do
+            test -s "$f" || { echo "::error::$f is missing or empty"; exit 1; }
+            head -n1 "$f" | grep -q "^# Generated on " || { echo "::error::$f missing header"; exit 1; }
+            grep -qE "^add list=md-ips(-v6)? address=" "$f" || { echo "::error::$f has no address-list entries"; exit 1; }
+          done
+
+      - name: Commit .rsc Files
+        run: |
+          set -euo pipefail
+          NOW=$(date +"%m-%d-%Y %H:%M:%S PT")
+          git config --local user.email "noreply@github.actions.bot"
+          git config --local user.name "GitHub Actions"
+          git add md-ips-v4.rsc
+          git status
+          if ! git diff --cached --quiet; then
+            git commit -m "Run automations and generate fresh lists - $NOW"
+          fi
+
+      - name: Push Changes
+        uses: ad-m/github-push-action@v1.3.0 # v1.3.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          branch: main
